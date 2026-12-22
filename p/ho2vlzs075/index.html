@@ -1675,32 +1675,87 @@ slabXZ(G.land,42.5,47,-14,2.35,0.07,mDrive);
 slabXZ(G.land,-12,42.5,-14,-10,0.07,mDrive);
 const mMulch=M("#4a3426",{roughness:.98});
 slabXZ(G.land,0,21.5,-2.6,2.0,0.05,mMulch);slabXZ(G.land,21.5,36.5,2.4,8.1,0.05,mMulch);slabXZ(G.land,51.89,69.72,-3.6,-0.4,0.05,mMulch);slabXZ(G.land,64.06,69.72,-0.4,2.0,0.05,mMulch);slabXZ(G.land,36.6,42.3,-2.6,2.0,0.05,mMulch);slabXZ(G.land,47.2,51.8,-2.6,2.0,0.05,mMulch);
-const shrubG=new THREE.DodecahedronGeometry(1,1), mShrub=[M("#2b5526"),M("#39682c"),M("#4b7a35"),M("#5c873e")].map(m=>{m.flatShading=true;m.roughness=.92;return m;});
-function shrub(x,z,s){
- const grp=new THREE.Group();
- const lobes=[[0,0.78,0,1.0],[0.38,0.62,0.22,0.72],[-0.34,0.64,-0.18,0.75],[0.08,0.68,-0.32,0.68]];
- lobes.forEach(([ox,oy,oz,sc],idx)=>{
-  const m=new THREE.Mesh(shrubG,mShrub[(Math.floor(rnd()*4)+idx)%4]);
-  m.position.set(ox*s,oy*s,oz*s);
-  m.scale.set(s*sc,s*sc*(0.78+rnd()*0.18),s*sc);
-  m.rotation.set(rnd()*1.5,rnd()*3.14,rnd()*1.5);
-  m.castShadow=true;m.receiveShadow=true;grp.add(m);
- });
- grp.position.set(x,0,z);G.land.add(grp);}
-for(let x=1.5;x<21;x+=2.2)shrub(x,-1.2,0.9+rnd()*.3);for(let x=23;x<36;x+=2.4)shrub(x,5.3,1.0+rnd()*.3);for(let x=53;x<69;x+=2.2)shrub(x,-2.0,0.9+rnd()*.3);
-[37.8,40.6,48.6,50.6].forEach(x=>shrub(x,-0.6,1.0));[[30,-7],[60,-12]].forEach(([x,z])=>shrub(x,z,1.6));
+// ---------------- LANDSCAPE v2: organic merged plants (few draw calls, phone friendly) ----------------
+const LB={};
+const ICO=[0,1,2].map(d=>new THREE.IcosahedronGeometry(1,d).toNonIndexed());
+const CYL=new THREE.CylinderGeometry(1,1,1,8,1,true).toNonIndexed();
+const CONE=new THREE.ConeGeometry(1,1,5,1,true).toNonIndexed();
+function lbuf(key,parent){if(!LB[key])LB[key]={p:[],n:[],c:[],parent};return LB[key];}
+// soft organic blob: jittered sphere, smooth normals, darker underside (fake AO) + color variance
+function blob(key,parent,cx,cy,cz,sx,sy,sz,hex,det=1,jit=0.2){
+ const B=lbuf(key,parent),P=ICO[det].attributes.position,base=col(hex),v=0.88+rnd()*0.24;
+ const f=[1.3+rnd()*2.5,1.3+rnd()*2.5,1.3+rnd()*2.5,rnd()*6,rnd()*6,rnd()*6];
+ for(let i=0;i<P.count;i++){let x=P.getX(i),y=P.getY(i),z=P.getZ(i);
+  const d=1+jit*Math.sin(f[0]*x+f[3])*Math.sin(f[1]*y+f[4])*Math.sin(f[2]*z+f[5]);
+  B.p.push(cx+x*sx*d,cy+y*sy*d,cz+z*sz*d);
+  const nx=x/sx,ny=y/sy,nz=z/sz,l=Math.hypot(nx,ny,nz);B.n.push(nx/l,ny/l,nz/l);
+  const ao=(0.55+0.45*(y*0.5+0.5))*v;B.c.push(base.r*ao,base.g*ao,base.b*ao);}
+}
+// tapered limb / trunk between two points
+function limb(key,parent,x0,y0,z0,x1,y1,z1,r0,r1,hex){
+ const B=lbuf(key,parent),P=CYL.attributes.position,N=CYL.attributes.normal,base=col(hex);
+ const a=new THREE.Vector3(x0,y0,z0),b=new THREE.Vector3(x1,y1,z1),dir=b.clone().sub(a),L=dir.length();dir.normalize();
+ const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),dir),v=new THREE.Vector3(),nn=new THREE.Vector3();
+ for(let i=0;i<P.count;i++){const t=P.getY(i)+0.5,r=r0+(r1-r0)*t;v.set(P.getX(i)*r,(t-0.5)*L,P.getZ(i)*r).applyQuaternion(q).add(a).addScaledVector(dir,L/2);
+  nn.set(N.getX(i),N.getY(i),N.getZ(i)).applyQuaternion(q);B.p.push(v.x,v.y,v.z);B.n.push(nn.x,nn.y,nn.z);const k=0.75+0.25*t;B.c.push(base.r*k,base.g*k,base.b*k);}
+}
+function blade(key,parent,x,z,h,r,lean,ang,hex){ // ornamental grass blade (thin cone)
+ const B=lbuf(key,parent),P=CONE.attributes.position,base=col(hex),c=Math.cos(ang),sn=Math.sin(ang);
+ for(let i=0;i<P.count;i++){const t=P.getY(i)+0.5,px=P.getX(i)*r,pz=P.getZ(i)*r,py=t*h,lx=px+lean*t*t*h;
+  B.p.push(x+lx*c-pz*sn,py,z+lx*sn+pz*c);B.n.push(P.getX(i),0.4,P.getZ(i));const k=0.6+0.5*t;B.c.push(base.r*k,base.g*k,base.b*k);}
+}
+function flushLand(){Object.values(LB).forEach(B=>{if(!B.p.length)return;const g=new THREE.BufferGeometry();
+ g.setAttribute("position",new THREE.Float32BufferAttribute(B.p,3));g.setAttribute("normal",new THREE.Float32BufferAttribute(B.n,3));g.setAttribute("color",new THREE.Float32BufferAttribute(B.c,3));
+ const m=new THREE.Mesh(g,new THREE.MeshStandardMaterial({vertexColors:true,roughness:.9,metalness:0,side:THREE.DoubleSide}));m.material.clippingPlanes=CLIPX;
+ m.castShadow=true;m.receiveShadow=true;B.parent.add(m);});}
 
-const trunkG=new THREE.CylinderGeometry(0.35,0.55,1,7), mTrunk=M("#5b4636"), leafG=new THREE.IcosahedronGeometry(1,1);
-const mLeaf=["#365e2b","#2e5326","#46722f","#557f36","#3b6630"].map(c=>{const m=M(c,{roughness:.95});m.flatShading=true;return m;});
-function tree(x,z,h){const g=new THREE.Group();const t=new THREE.Mesh(trunkG,mTrunk);t.scale.set(1,h*0.55,1);t.position.y=h*0.275;t.castShadow=true;g.add(t);
- const n=4+Math.floor(rnd()*3);for(let i=0;i<n;i++){const l=new THREE.Mesh(leafG,mLeaf[Math.floor(rnd()*mLeaf.length)]);const r=h*(0.22+rnd()*0.12);
-  l.position.set((rnd()-.5)*h*0.35,h*(0.6+rnd()*0.3),(rnd()-.5)*h*0.35);l.scale.set(r,r*0.85,r);l.castShadow=true;g.add(l);}
- g.position.set(x,0,z);G.trees.add(g);}
+// ----- shrubs & perennials -----
+const GREENS=["#2f5a27","#3a6a2e","#456f33","#2a4f24"];
+function boxwood(x,z,s){const k=Math.floor(rnd()*4);blob("shrub",G.land,x,0.62*s,z,s*1.05,s*0.78,s*1.05,GREENS[k],1,0.16);
+ blob("shrub",G.land,x+0.3*s,0.82*s,z-0.15*s,s*0.62,s*0.5,s*0.62,GREENS[(k+1)%4],1,0.2);}
+function roseBush(x,z,s,flower){blob("shrub",G.land,x,0.55*s,z,s,s*0.72,s,"#3d6a2c",1,0.22);
+ for(let i=0;i<9;i++){const a=rnd()*6.28,r=s*(0.45+rnd()*0.5),y=s*(0.6+rnd()*0.55);blob("flower",G.land,x+Math.cos(a)*r*0.95,y,z+Math.sin(a)*r*0.95,0.16*s,0.13*s,0.16*s,flower,0,0.1);}}
+function grass(x,z,h){for(let i=0;i<26;i++){blade("grass",G.land,x+(rnd()-.5)*0.6,z+(rnd()-.5)*0.6,h*(0.7+rnd()*0.45),0.06,0.35+rnd()*0.35,rnd()*6.28,rnd()<.5?"#9c9a5e":"#7f8a4a");}
+ for(let i=0;i<7;i++)blade("grass",G.land,x+(rnd()-.5)*0.4,z+(rnd()-.5)*0.4,h*1.35,0.03,0.25,rnd()*6.28,"#d8c79a");}
+// foundation beds (same footprint as before): boxwood hedge + roses + grasses at bed ends
+for(let x=1.6;x<21;x+=2.15)(Math.round(x/2.15)%3===1?roseBush(x,-1.2,0.95,"#c8283c"):boxwood(x,-1.2,0.95+rnd()*.15));
+for(let x=23.2;x<36;x+=2.3)(Math.round(x/2.3)%2?roseBush(x,5.3,1.0,"#e9e4ea"):boxwood(x,5.3,1.0+rnd()*.15));
+for(let x=53.2;x<69;x+=2.15)(Math.round(x/2.15)%3===0?roseBush(x,-2.0,0.95,"#c8283c"):boxwood(x,-2.0,0.95+rnd()*.15));
+[37.8,40.6,48.6,50.6].forEach(x=>boxwood(x,-0.6,1.0));
+[[0.6,-2.2],[20.8,-2.2],[52.6,-3.1],[69.2,-3.1],[42.1,-1.9],[47.6,-1.9]].forEach(([x,z])=>grass(x,z,2.2));
+// low flowering border along walk (seasonal color)
+for(let z=-12.6;z<-3;z+=1.35){[41.9,47.6].forEach(x=>{blob("shrub",G.land,x,0.32,z,0.5,0.32,0.5,"#3f6b2f",0,0.15);for(let i=0;i<4;i++)blob("flower",G.land,x+(rnd()-.5)*0.6,0.5+rnd()*0.15,z+(rnd()-.5)*0.6,0.1,0.08,0.1,rnd()<.5?"#7b4fb0":"#f2c94c",0,0.1);});}
+const mEdge=M("#2a2c2e",{roughness:.6,metalness:.4});
+[[0,21.5,-2.6,2.0],[21.5,36.5,2.4,8.1],[51.89,69.72,-3.6,-0.4],[36.6,42.3,-2.6,2.0],[47.2,51.8,-2.6,2.0]].forEach(([x0,x1,z0,z1])=>{box(G.land,x0,x1,0,0.14,z0-0.04,z0+0.02,mEdge,false);});
+
+// ----- trees -----
+function liveOak(key,parent,x,z,h,det){ // wide spreading Southern live oak
+ const tr="#5a4a3c";limb(key+"T",parent,x,0,z,x,h*0.28,z,h*0.055,h*0.04,tr);
+ for(let i=0;i<4;i++){const a=i*1.57+rnd()*0.8,L=h*(0.32+rnd()*0.1);limb(key+"T",parent,x,h*0.27,z,x+Math.cos(a)*L,h*(0.45+rnd()*0.12),z+Math.sin(a)*L,h*0.035,h*0.016,tr);}
+ const n=det>1?30:12;for(let i=0;i<n;i++){const a=rnd()*6.28,r=Math.sqrt(rnd())*h*0.55,y=h*(0.5+0.2*(1-r/(h*0.55))+rnd()*0.08),s=h*(det>1?0.13+rnd()*0.07:0.2+rnd()*0.1);
+  blob(key,parent,x+Math.cos(a)*r,y,z+Math.sin(a)*r,s*1.25,s*0.7,s*1.25,["#3e5e2b","#486a30","#34532a","#557536"][Math.floor(rnd()*4)],det,0.25);}}
+function crape(x,z,h,bloom){ // multi-trunk crape myrtle (Texas favorite): vase shape, dense small clusters
+ for(let i=0;i<5;i++){const a=i*1.26+rnd()*0.4;limb("nearT",G.land,x+Math.cos(a)*0.25,0,z+Math.sin(a)*0.25,x+Math.cos(a)*h*0.2,h*0.6,z+Math.sin(a)*h*0.2,0.16,0.08,"#c4ab92");}
+ for(let i=0;i<34;i++){const t=rnd(),a=rnd()*6.28,y=h*(0.52+t*0.44),r=h*(0.1+0.22*Math.sin(Math.PI*(0.25+t*0.6)))*Math.sqrt(0.35+rnd()*0.65),s=h*(0.065+rnd()*0.035);
+  blob("near",G.land,x+Math.cos(a)*r,y,z+Math.sin(a)*r,s,s*0.85,s,rnd()<0.42?["#3f6a2e","#4b7634"][i%2]:bloom,1,0.3);}}
+function pine(key,parent,x,z,h,det){ // loblolly pine (East Texas backdrop)
+ limb(key+"T",parent,x,0,z,x,h*0.82,z,h*0.022,h*0.01,"#6b5443");
+ const n=det>1?12:8;for(let i=0;i<n;i++){const t=i/n,y=h*(0.6+t*0.4),s=h*(0.085-0.035*t)*(0.8+rnd()*0.4),a=rnd()*6.28,o=h*0.07*(1-t)*rnd();
+  blob(key,parent,x+Math.cos(a)*o,y,z+Math.sin(a)*o,s*1.1,s*0.8,s*1.1,["#2e4a2a","#355431","#2a4426"][i%3],det,0.35);}}
+function elm(key,parent,x,z,h,det){ // cedar elm / red oak: oval crown
+ limb(key+"T",parent,x,0,z,x,h*0.5,z,h*0.04,h*0.025,"#5e4b3b");
+ const n=det>1?24:8;for(let i=0;i<n;i++){const a=rnd()*6.28,r=rnd()*h*0.28,y=h*(0.5+rnd()*0.38),s=h*(det>1?0.12+rnd()*0.06:0.17+rnd()*0.07);
+  blob(key,parent,x+Math.cos(a)*r,y,z+Math.sin(a)*r,s,s*0.9,s,["#4a6d2f","#3f6229","#5a7a35"][Math.floor(rnd()*3)],det,0.25);}}
+// feature trees close to the house (higher detail)
+crape(31.5,-9.5,13,"#d9608f");crape(57.5,-9.5,13,"#d9608f");crape(-9,-7,12,"#e8e3ea");crape(73.5,-6,12,"#e8e3ea");
+liveOak("near",G.land,-62,22,30,2);liveOak("near",G.land,112,-22,28,2);elm("near",G.land,-28,58,30,2);elm("near",G.land,98,62,32,2);
+// wooded backdrop (merged, low detail -> 2 draw calls)
 seed=11;let nt=0;
 while(nt<85){const a=rnd()*Math.PI*2,r=78+rnd()*140,x=35+Math.cos(a)*r,z=32+Math.sin(a)*r;
  if(z<-6&&x>-60&&x<120)continue;if(x<-10&&z>-60&&z<70)continue;if(x>80&&z>-20&&z<75&&x<150)continue;if(z>75&&x>-15&&x<85)continue;
  if(z<-80)continue;
- tree(x,z,24+rnd()*18);nt++;}
+ const h=26+rnd()*20,t=rnd();(t<0.45?pine:t<0.75?liveOak:elm)("far",G.trees,x,z,t<0.45?h*1.4:h,1);nt++;}
+flushLand();
 
 // =====================================================================
 // ROOMS (inside view) + furniture
